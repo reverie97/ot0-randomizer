@@ -8,6 +8,6 @@ build/
 seeds/
 *.pak
 
-# from the game or other people, not mine to share
+# cannot share
 aes.txt
 oo2core*.dll
