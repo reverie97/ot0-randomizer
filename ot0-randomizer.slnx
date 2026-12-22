@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Ot0Rando/Ot0Rando.csproj" />
+  <Project Path="src/Ot0RandoCli/Ot0RandoCli.csproj" />
+</Solution>

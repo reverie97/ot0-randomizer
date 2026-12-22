@@ -1,0 +1,13 @@
+bin/
+obj/
+build/
+.vs/
+*.user
+
+# results
+seeds/
+*.pak
+
+# from the game or other people, not mine to share
+aes.txt
+oo2core*.dll
