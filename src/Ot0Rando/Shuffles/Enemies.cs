@@ -19,10 +19,11 @@ public static class Enemies
     public static int Level(Row enemy) =>
         enemy["m_DisplayLevel"] is { IsInt: true } v ? (int)v.Int : int.TryParse(enemy["m_DisplayLevel"].Text, out int n) ? n : 0;
 
-    // enemies that are in at least one battle
+    // enemies that are in at least one battle, from the start or called in later
     public static List<Row> InUse(Game game)
     {
-        var ids = game.Table("Enemy/EnemyGroups").Rows.SelectMany(r => r["m_EnemyID"].Items!).Select(v => v.Int).ToHashSet();
+        var ids = game.Table("Enemy/EnemyGroups").Rows.SelectMany(r => r["m_EnemyID"].Items!)
+            .Concat(game.Table("Enemy/EnemyReinforcements").Rows.SelectMany(r => r["m_Reinforcements"].Items!)).Select(v => v.Int).ToHashSet();
         return game.Table("Enemy/EnemyID").Rows.Where(r => ids.Contains(r.Id)).ToList();
     }
 
@@ -55,11 +56,13 @@ public static class Enemies
         {
             var list = group.ToList();
             var pool = list.Select(s => s.Old).Distinct().ToList();
-            foreach (var s in list.Where(s => Mode(set, s) == "random"))
+            var random = list.Where(s => Mode(set, s) == "random").ToList();
+            foreach (var s in random)
             {
                 var free = pool.Where(i => i == s.New || !Has(s, i)).ToList();
                 s.New = free[rng.Below(free.Count)];
             }
+            rng.PlaceMissing(random, random.Select(s => s.Old).Distinct().ToList(), s => s.New, (s, i) => s.New = i, (s, i) => !Has(s, i));
             var swap = list.Where(s => Mode(set, s) != "random").ToList();
             rng.Swap(swap.Count, (i, j) =>
             {

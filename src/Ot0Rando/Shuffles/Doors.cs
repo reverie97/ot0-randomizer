@@ -14,11 +14,14 @@ public sealed record DoorChange(DoorEnd From, DoorEnd Old, DoorEnd New);
 
 public sealed class Doors
 {
+    const string QuestMap = "map has a quest version";
+
     readonly Game game;
     readonly Dictionary<string, PathMap> maps = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, int> ids = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, int> vertices = new(StringComparer.OrdinalIgnoreCase);
-    readonly int[] walk;    // union-find over walk points, loading zones that never change included
+    readonly int[] walk;    // union-find over walk points inside each map
+    readonly List<(int From, int To)> kept = [];    // loading zones that never change, which can be one-way
 
     // two-way loading zones that are safe to move
     public List<(DoorEnd A, DoorEnd B)> Pairs { get; } = [];
@@ -72,7 +75,7 @@ public sealed class Doors
                 if (!maps.TryGetValue(to, out var dest))
                     return "leads to an unused map";
                 if (swapped.Contains(ids[map.Label]) || swapped.Contains(ids[to]))
-                    return "map has a quest version";
+                    return QuestMap;
                 if (Row(ids[map.Label])["m_IsWishVeil"].Bool || Row(ids[to])["m_IsWishVeil"].Bool)
                     return "Wishvale";
                 var back = between[(to + ">" + map.Label).ToLowerInvariant()].ToList();
@@ -108,32 +111,36 @@ public sealed class Doors
             }
         }
 
-        // anything that stays put is still a way through
-        foreach (var (label, exit, _) in Skipped)
+        // anything that stays put is still a way through, but maybe not back. quest versions come and go, so those don't count
+        foreach (var (label, exit, _) in Skipped.Where(s => s.Why != QuestMap))
             if (maps.TryGetValue(MapOf(exit), out var dest) && Spawn(dest, SpawnOf(exit)) is { } land)
                 foreach (var n in maps[label].Nodes.Where(n => Same(n.Exit, exit)))
-                    Union(walk, vertices[Key(maps[label], n)], vertices[Key(dest, land)]);
+                    kept.Add((Find(walk, vertices[Key(maps[label], n)]), Find(walk, vertices[Key(dest, land)])));
     }
 
     public List<DoorChange> Shuffle(Rng rng, string mode, bool insideTowns)
     {
-        var used = Pairs.Where(p => mode != "dungeons" || p is { A.Kind: 'D', B.Kind: 'D' }).ToList();
+        var used = Pairs.ToList();
+        void Keep(Func<(DoorEnd A, DoorEnd B), bool> which, string why)
+        {
+            foreach (var p in used.Where(which).ToList())
+            {
+                used.Remove(p);
+                Skipped.Add((p.A.Map, p.A.Exit, why));
+                Skipped.Add((p.B.Map, p.B.Exit, why));
+            }
+        }
+        if (mode == "dungeons")
+            Keep(p => p is not { A.Kind: 'D', B.Kind: 'D' }, "not inside a dungeon");
         SideDoors? side = null;
         if (!insideTowns)
         {
             var towns = new Towns(game);
-            foreach (var p in used.Where(p => towns.SkipsArrival(p.A) || towns.SkipsArrival(p.B)).ToList())
-            {
-                used.Remove(p);
-                Skipped.Add((p.A.Map, p.A.Exit, "not the main way into a town"));
-                Skipped.Add((p.B.Map, p.B.Exit, "not the main way into a town"));
-            }
+            Keep(p => towns.SkipsArrival(p.A) || towns.SkipsArrival(p.B), "not the main way into a town");
             side = new SideDoors(towns, FixedLinks(), Pairs);
         }
         var fixedPairs = Pairs.Except(used).ToList();
         var now = used.ToList();
-        var part = Groups(Pairs);
-        int parts = Parts(Pairs);
 
         for (int n = 0; n < now.Count * 40; n++)
         {
@@ -143,12 +150,12 @@ public sealed class Doors
                 continue;
             var (a, b) = now[i];
             var (c, d) = flip ? (now[j].B, now[j].A) : now[j];
-            if (a.MapId == d.MapId || c.MapId == b.MapId || part[a] != part[c] || !Fits(mode, a, b, c, d))
+            if (a.MapId == d.MapId || c.MapId == b.MapId || !Fits(mode, a, b, c, d) || !Joined(now.Concat(fixedPairs), a, c))
                 continue;
             var old = (now[i], now[j]);
             (now[i], now[j]) = ((a, d), (c, b));
-            // swaps stay inside one travel group and never split it, so everything can still be reached and left
-            if (Parts(now.Concat(fixedPairs)) > parts || side?.AnyNew(now.Concat(fixedPairs)) == true)
+            // both doors were reachable from each other and still have to be, so nowhere gets cut off
+            if (!Joined(now.Concat(fixedPairs), a, c) || side?.AnyNew(now.Concat(fixedPairs)) == true)
                 (now[i], now[j]) = old;
         }
 
@@ -188,18 +195,25 @@ public sealed class Doors
         }
     }
 
-    // areas you can travel between on foot, counting only places that have a movable door
-    public Dictionary<DoorEnd, int> Groups(IEnumerable<(DoorEnd A, DoorEnd B)> pairs)
+    // can you walk from a to b, and back again
+    bool Joined(IEnumerable<(DoorEnd A, DoorEnd B)> pairs, DoorEnd a, DoorEnd b)
     {
-        var set = (int[])walk.Clone();
-        foreach (var (a, b) in pairs)
-            Union(set, Vertex(a), Vertex(b));
-        return Pairs.SelectMany(p => new[] { p.A, p.B }).ToDictionary(e => e, e => Find(set, Vertex(e)));
+        var next = pairs.SelectMany(p => new[] { (From: Area(p.A), To: Area(p.B)), (From: Area(p.B), To: Area(p.A)) })
+            .Concat(kept).ToLookup(l => l.From, l => l.To);
+        bool Leads(int from, int to)
+        {
+            var seen = new HashSet<int> { from };
+            var todo = new Stack<int>(seen);
+            while (todo.TryPop(out int at))
+                foreach (int n in next[at])
+                    if (seen.Add(n))
+                        todo.Push(n);
+            return seen.Contains(to);
+        }
+        return Leads(Area(a), Area(b)) && Leads(Area(b), Area(a));
     }
 
-    int Parts(IEnumerable<(DoorEnd A, DoorEnd B)> pairs) => Groups(pairs).Values.Distinct().Count();
-
-    int Vertex(DoorEnd e) => vertices[Key(maps[e.Map], Spawn(maps[e.Map], e.Spawn)!)];
+    int Area(DoorEnd e) => Find(walk, vertices[Key(maps[e.Map], Spawn(maps[e.Map], e.Spawn)!)]);
     Row Row(int id) => game.Map(id)!;
 
     static PathMap.Node? Spawn(PathMap m, string spawn) => m.Nodes.FirstOrDefault(n => Same(n.Spawn, spawn));

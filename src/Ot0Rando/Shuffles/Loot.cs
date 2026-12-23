@@ -69,6 +69,7 @@ public static class Chests
                 var pool = list.Select(c => c.Old).DistinctBy(l => l.Item == 0 ? -l.Count : l.Item).ToList();
                 foreach (var c in list)
                     c.New = pool[rng.Below(pool.Count)];
+                rng.PlaceMissing(list, pool, c => c.New, (c, l) => c.New = l, (_, _) => true);
             }
             else
                 rng.Swap(list.Count, (i, j) =>

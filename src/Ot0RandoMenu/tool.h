@@ -19,7 +19,8 @@ namespace tool
     void Use(const Preset& p);
     std::vector<Seed> Seeds();
     bool Make(const std::wstring& seed, std::string& error);
-    bool InstallAfterExit(const std::wstring& seed);
+    bool Loaded(); // any seed in the game
+    bool RunAfterExit(const std::wstring& args);
     std::wstring SlotSeed(int slot);
     void SetSlotSeed(int slot, const std::wstring& seed);
     std::wstring SlotTime(int slot);

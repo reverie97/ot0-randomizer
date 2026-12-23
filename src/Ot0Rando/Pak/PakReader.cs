@@ -30,7 +30,7 @@ public sealed class PakReader : IDisposable
             aes.Key = key;
         }
 
-        var r = new BinaryReader(new MemoryStream(ReadAt(file.Length - FooterSize, FooterSize)));
+        var r = new BinaryReader(new MemoryStream(file.Length < FooterSize ? new byte[FooterSize] : ReadAt(file.Length - FooterSize, FooterSize)));
         r.ReadBytes(16);
         bool encrypted = r.ReadByte() != 0;
         if (r.ReadUInt32() != Magic)

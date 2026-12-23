@@ -29,6 +29,18 @@ public sealed class Rng(string seed, string stream)
         }
     }
 
+    // picking at random leaves some values out, so those replace repeats
+    public void PlaceMissing<T, V>(List<T> slots, List<V> values, Func<T, V> get, Action<T, V> set, Func<T, V, bool> fits) where V : notnull
+    {
+        foreach (var v in values.Except(slots.Select(get)).ToList())
+        {
+            var count = slots.CountBy(get).ToDictionary();
+            var free = slots.Where(s => count[get(s)] > 1 && fits(s, v)).ToList();
+            if (free.Count > 0)
+                set(free[Below(free.Count)], v);
+        }
+    }
+
     // trySwap decides if a swap is allowed
     public void Swap(int count, Action<int, int> trySwap)
     {

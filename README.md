@@ -59,7 +59,9 @@ Load Randomizer: Lists every seed you have made. Selecting one loads it into the
 
 Apply Randomizer to Save: Keeps track of which seed each save is played with. The save itself remains unchanged.
 
-The game has to restart to load a seed, and the menu offers to do this for you. After the restart, select New Game to start from the beginning, or Continue to use the seed with an existing save.
+Unload Seed: Returns the game to normal without uninstalling the randomizer. The seed stays in the list, so it can be loaded again.
+
+The game has to restart to load/unload a seed, and the menu offers to do this for you. After the restart, select New Game to start from the beginning, or Continue to use the seed with an existing save.
 
 If the button doesn't appear, the log is at OT0Randomizer.log next to the DLL.
 
@@ -79,7 +81,7 @@ Enemies: Weaknesses, random battles, encounter rate, HP, attack, EXP, JP, and le
 
 World: Loading zones, music, and an open world setting which unlocks fast travel to places you haven't visited yet.
 
-Chests, shops, drops, and steals each have three modes. Tiers swaps items of similar worth, shuffle swaps any items, and random can put any item anywhere, including more than once.
+Chests, shops, drops, and steals each have three modes. Tiers swaps items of similar worth, shuffle swaps any items, and random can put any item anywhere, including more than once, although no item goes missing.
 
 ## Presets
 

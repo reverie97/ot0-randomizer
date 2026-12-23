@@ -100,7 +100,7 @@ namespace tool
         auto now = Wide(ReadLine(dir / "installed.txt"));
         for (auto& d : fs::directory_iterator(dir, e))
             if (auto pak = d.path() / "Ot0Rando_P.pak"; fs::exists(pak, e))
-                found.push_back({ fs::last_write_time(pak, e), { d.path().filename().wstring(), d.path().filename().wstring() == now } });
+                found.push_back({ fs::last_write_time(pak, e), { d.path().filename().wstring(), _wcsicmp(d.path().filename().c_str(), now.c_str()) == 0 } });
         std::sort(found.begin(), found.end(), [](auto& a, auto& b) { return a.first > b.first; });
         std::vector<Seed> res;
         for (auto& f : found) res.push_back(f.second);
@@ -116,10 +116,16 @@ namespace tool
         return Run(L"make --seed " + seed + L" --settings menu.ini", error) == 0;
     }
 
-    bool InstallAfterExit(const std::wstring& seed)
+    bool Loaded()
+    {
+        std::error_code e;
+        return fs::exists(fs::path(folder) / "../../../Content/Paks/Ot0Rando_P.pak", e);
+    }
+
+    bool RunAfterExit(const std::wstring& args)
     {
         PROCESS_INFORMATION p{};
-        if (!Start(L"install --launch --wait " + std::to_wstring(GetCurrentProcessId()) + L" --from \"seeds\\" + seed + L"\"", nullptr, p)) return false;
+        if (!Start(args + L" --launch --wait " + std::to_wstring(GetCurrentProcessId()), nullptr, p)) return false;
         CloseHandle(p.hProcess); CloseHandle(p.hThread);
         return true;
     }
@@ -131,8 +137,27 @@ namespace tool
         return b;
     }
 
+    // windows saves other alphabets as ?? unless the file already starts out as utf-16
+    static void MakeUnicode(const fs::path& file)
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::string s((std::istreambuf_iterator<char>(in)), {});
+        in.close();
+        if (s.rfind("\xFF\xFE", 0) == 0) return;
+        std::wstring w(1 + MultiByteToWideChar(CP_ACP, 0, s.data(), (int)s.size(), nullptr, 0), 0xFEFF);
+        MultiByteToWideChar(CP_ACP, 0, s.data(), (int)s.size(), w.data() + 1, (int)w.size() - 1);
+        auto tmp = file;
+        tmp += ".tmp";
+        std::ofstream out(tmp, std::ios::binary);
+        out.write((char*)w.data(), w.size() * 2);
+        out.close();
+        std::error_code e;
+        if (out) fs::rename(tmp, file, e);
+    }
+
     void SetSlotSeed(int slot, const std::wstring& seed)
     {
+        MakeUnicode(folder + L"\\slots.ini");
         WritePrivateProfileStringW(L"slots", std::to_wstring(slot).c_str(), seed.c_str(), (folder + L"\\slots.ini").c_str());
     }
 

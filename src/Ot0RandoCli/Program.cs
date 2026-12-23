@@ -1,6 +1,10 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Ot0Rando;
+using Ot0Rando.Pak;
 
 const string Usage = """
     ot0-rando make [options]       makes a randomized pak and its spoiler log
@@ -17,8 +21,8 @@ const string Usage = """
       --set <name=value>     then change one setting, can be used more than once
       --out <folder>         where to put the result (default: seeds\<seed>)
       --from <folder>        the seed to install
-      --wait <pid>           wait for that program to close before installing
-      --launch               start the game through Steam after installing
+      --wait <pid>           wait for that program to close before installing or removing
+      --launch               start the game through Steam afterwards
       --install              also copy the pak into the game folder
       --game <folder>        game folder, if it isn't found on its own
       --key <hex>            AES key of the game's pak, if there's no aes.txt here
@@ -32,8 +36,10 @@ try
     {
         case "make": Make(opt); break;
         case "remove":
+            WaitFor(opt.Wait);
             Console.WriteLine(Install.Remove(Pak(opt)) ? "Removed." : "It wasn't installed.");
-            Mark("");
+            Mark(null);
+            Launch(opt);
             break;
         case "install": InstallSeed(opt); break;
         case "list": List(); break;
@@ -58,10 +64,10 @@ static void Make(Options opt)
     using var game = new Game(pak, Key(opt), opt.Oodle);
     var res = Randomizer.Run(game, opt.Settings, opt.Seed);
     if (res.Files.Count == 0)
-        throw new InvalidOperationException("Every setting is off, there's nothing to make.");
+        throw new InvalidOperationException("These settings don't change anything, so there's nothing to make.");
     var data = Randomizer.BuildPak(res);
 
-    var folder = opt.Out ?? Path.Combine("seeds", string.Concat(opt.Seed.Split(Path.GetInvalidFileNameChars())));
+    var folder = opt.Out ?? Path.Combine("seeds", FolderName(opt.Seed));
     Directory.CreateDirectory(folder);
     Install.WriteFile(Path.Combine(folder, Randomizer.PakName), data);
     Install.WriteFile(Path.Combine(folder, "spoiler.txt"), Encoding.UTF8.GetBytes(new Spoiler(game, res).Write()));
@@ -72,27 +78,54 @@ static void Make(Options opt)
     if (opt.Install)
     {
         Console.WriteLine($"Installed to {Install.Add(pak, data)}");
-        Mark(new DirectoryInfo(folder).Name);
+        Mark(folder);
     }
+    // made again with other settings, so it isn't the one in the game anymore
+    else if (IsMarked(folder) && !(File.Exists(Install.Target(pak)) && data.AsSpan().SequenceEqual(File.ReadAllBytes(Install.Target(pak)))))
+        Mark(null);
 }
 
-// the menu shows this one as in use
-static void Mark(string seed)
+// some seeds don't work as a folder name, or only differ in ways windows ignores. those get a bit of their hash
+static string FolderName(string seed)
 {
-    var seeds = Path.Combine(AppContext.BaseDirectory, "seeds");
-    if (Directory.Exists(seeds))
-        File.WriteAllText(Path.Combine(seeds, "installed.txt"), seed);
+    var bad = Path.GetInvalidFileNameChars();
+    if (seed.Length <= 100 && seed == seed.ToLowerInvariant() && seed.IndexOfAny(bad) < 0 && !seed.EndsWith('.')
+        && !Regex.IsMatch(seed, @"^(con|prn|aux|nul|com\d|lpt\d)\s*(\.|$)"))
+        return seed;
+    var name = string.Concat(seed.Split([.. bad, '.']));
+    return $"{name[..Math.Min(name.Length, 100)]}-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(seed)))[..8].ToLowerInvariant()}";
 }
+
+// the menu shows this one as in use, and only knows about the ones in seeds
+static void Mark(string? folder)
+{
+    if (Directory.Exists(SeedsFolder()))
+        File.WriteAllText(MarkFile(), folder is not null && InSeeds(folder) ? new DirectoryInfo(folder).Name : "");
+}
+
+static bool IsMarked(string folder) => InSeeds(folder) && File.Exists(MarkFile())
+    && File.ReadAllText(MarkFile()).Equals(new DirectoryInfo(folder).Name, StringComparison.OrdinalIgnoreCase);
+
+static bool InSeeds(string folder) => SeedsFolder().Equals(new DirectoryInfo(folder).Parent?.FullName, StringComparison.OrdinalIgnoreCase);
+
+static string SeedsFolder() => Path.Combine(AppContext.BaseDirectory, "seeds");
+static string MarkFile() => Path.Combine(SeedsFolder(), "installed.txt");
 
 static void InstallSeed(Options opt)
 {
     var file = Path.Combine(opt.From ?? throw new UsageException("install needs --from <folder>"), Randomizer.PakName);
     if (!File.Exists(file))
         throw new UsageException($"There's no {Randomizer.PakName} in {opt.From}.");
+    using (new PakReader(file)) { }    // throws if it isn't a pak
     var pak = Pak(opt);
     WaitFor(opt.Wait);
     Console.WriteLine($"Installed to {Install.Add(pak, File.ReadAllBytes(file))}");
-    Mark(new DirectoryInfo(opt.From).Name);
+    Mark(opt.From);
+    Launch(opt);
+}
+
+static void Launch(Options opt)
+{
     if (opt.Launch)
         Process.Start(new ProcessStartInfo("steam://rungameid/3014320") { UseShellExecute = true });
 }
@@ -101,7 +134,7 @@ static void WaitFor(int pid)
 {
     if (pid == 0) return;
     try { Process.GetProcessById(pid).WaitForExit(); }
-    catch (ArgumentException) { } // already closed
+    catch (Exception e) when (e is ArgumentException or Win32Exception) { } // already closed, or not ours to wait for
 }
 
 // tab separated, read by the menu dll
@@ -145,7 +178,7 @@ sealed class Options
         var sets = new List<string>();
         for (int i = 1; i < args.Length; i++)
         {
-            string Next() => ++i < args.Length ? args[i] : throw new UsageException($"{args[i - 1]} needs a value");
+            string Next() => ++i < args.Length && args[i].Trim() != "" ? args[i] : throw new UsageException($"{args[i - 1]} needs a value");
             switch (args[i])
             {
                 case "--seed": o.Seed = Next().Trim(); break;
@@ -163,8 +196,6 @@ sealed class Options
                 default: throw new UsageException($"unknown option '{args[i]}'");
             }
         }
-        if (o.Seed == "" || string.Concat(o.Seed.Split(Path.GetInvalidFileNameChars())).Trim('.', ' ') == "")
-            throw new UsageException("that seed can't be used as a folder name");
 
         if (preset is not null)
             o.Settings.Use(preset);

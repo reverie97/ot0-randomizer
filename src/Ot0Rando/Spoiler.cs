@@ -103,7 +103,8 @@ public sealed class Spoiler(Game game, Result res)
     {
         Title("Enemies");
         w.WriteLine("Weaknesses, drops, and steals of every enemy that shows up in a battle. The areas come from");
-        w.WriteLine("random battles and enemies visible on the map, so story battles have none listed.");
+        w.WriteLine("random battles and enemies visible on the map, so story battles and enemies called in during a battle");
+        w.WriteLine("have none listed.");
         w.WriteLine();
         var where = EnemyAreas();
         var drops = game.Table("Enemy/EnemyDropID").Rows.ToDictionary(r => (long)r.Id);

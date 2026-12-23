@@ -16,13 +16,20 @@ public sealed unsafe class Oodle : IDisposable
 
     Oodle(string path)
     {
-        lib = NativeLibrary.Load(path);
-        decompress = (delegate* unmanaged<byte*, long, byte*, long, int, int, int, void*, long, void*, void*, void*, long, int, long>)
-            NativeLibrary.GetExport(lib, "OodleLZ_Decompress").ToPointer();
-        compress = (delegate* unmanaged<int, byte*, long, byte*, int, void*, void*, void*, void*, long, long>)
-            NativeLibrary.GetExport(lib, "OodleLZ_Compress").ToPointer();
-        compressBound = (delegate* unmanaged<int, long, long>)
-            NativeLibrary.GetExport(lib, "OodleLZ_GetCompressedBufferSizeNeeded").ToPointer();
+        try
+        {
+            lib = NativeLibrary.Load(path);
+            decompress = (delegate* unmanaged<byte*, long, byte*, long, int, int, int, void*, long, void*, void*, void*, long, int, long>)
+                NativeLibrary.GetExport(lib, "OodleLZ_Decompress").ToPointer();
+            compress = (delegate* unmanaged<int, byte*, long, byte*, int, void*, void*, void*, void*, long, long>)
+                NativeLibrary.GetExport(lib, "OodleLZ_Compress").ToPointer();
+            compressBound = (delegate* unmanaged<int, long, long>)
+                NativeLibrary.GetExport(lib, "OodleLZ_GetCompressedBufferSizeNeeded").ToPointer();
+        }
+        catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        {
+            throw new InvalidDataException($"Couldn't use {path}. It has to be a 64-bit Oodle DLL (oo2core*.dll).");
+        }
     }
 
     public static Oodle Load(string? path = null)
@@ -31,7 +38,7 @@ public sealed unsafe class Oodle : IDisposable
         if (path is null)
             throw new FileNotFoundException(
                 "Couldn't find an Oodle DLL (oo2core*.dll). Pass --oodle <path> or set OT0_OODLE.");
-        return new Oodle(path);
+        return new Oodle(Path.GetFullPath(path));
     }
 
     public byte[] Decompress(ReadOnlySpan<byte> src, int rawSize)

@@ -39,7 +39,7 @@ namespace menu
     static std::atomic<int> job; // 0 none, 1 running, 2 worked, 3 failed
     static std::function<void()> after;
 
-    enum { Move = 448, Confirm = 449, Cancel = 450, Refuse = 451 };
+    enum { Move = 448, Confirm = 449, Cancel = 450 };
 
     // not worth losing the menu over
     static void Sound(int id) { try { ui::Sound(id); } catch (const std::exception&) { } }
@@ -71,7 +71,7 @@ namespace menu
 
     static void Select(int i)
     {
-        if (i != sel && sel < (int)rows.size() && rows[sel].button && !rows[sel].dim) ui::Play(rows[sel].button, "OutFocus");
+        if (i != sel && sel < (int)rows.size() && rows[sel].button) ui::Play(rows[sel].button, "OutFocus");
         sel = i;
         if (rows.empty()) return;
         if (rows[sel].button) ui::Play(rows[sel].button, "Forcus"); // their spelling
@@ -162,22 +162,26 @@ namespace menu
         Message(tool::Wide(what), { { L"Back", L"", L"", onBack, nullptr } }, onBack);
     }
 
-    static void Restart(const std::wstring& s, std::function<void()> onBack)
+    static void Restart(const std::wstring& text, const std::wstring& args, std::function<void()> onBack)
     {
         auto yes = [=] {
-            if (!tool::InstallAfterExit(s)) return Failed("couldn't start ot0-rando.exe", onBack);
-            Log("restarting with seed %s", tool::Narrow(s).c_str());
+            if (!tool::RunAfterExit(args)) return Failed("couldn't start ot0-rando.exe", onBack);
+            Log("restarting for %s", tool::Narrow(args).c_str());
             PostMessageW(FindWindowW(L"UnrealWindow", nullptr), WM_CLOSE, 0, 0);
         };
-        Message(L"Seed " + s + L" is ready. The game has to restart to load it.",
-            { { L"Restart Now", L"", L"", yes, nullptr }, { L"Not Now", L"", L"", onBack, nullptr } }, onBack);
+        Message(text, { { L"Restart Now", L"", L"", yes, nullptr }, { L"Not Now", L"", L"", onBack, nullptr } }, onBack);
+    }
+
+    static void LoadSeed(const std::wstring& s, std::function<void()> onBack)
+    {
+        Restart(L"Seed " + s + L" is ready. The game has to restart to load it.", L"install --from \"seeds\\" + s + L"\"", onBack);
     }
 
     static void Generate()
     {
         Message(L"Creating seed " + seed + L"...", {}, nullptr);
         auto s = seed;
-        after = [=] { bool ok = job == 2; job = 0; if (ok) Restart(s, [] { Open(Main); }); else Failed(error, [] { Open(New); }); };
+        after = [=] { bool ok = job == 2; job = 0; if (ok) LoadSeed(s, [] { Open(Main); }); else Failed(error, [] { Open(New); }); };
         job = 1;
         std::thread([=] { error.clear(); bool ok = tool::Make(s, error); job = ok ? 2 : 3; }).detach();
     }
@@ -236,7 +240,7 @@ namespace menu
     {
         if (auto dots = o.values.find(".."); dots != std::string::npos)
         {
-            int lo = stoi(o.values), hi = stoi(o.values.substr(dots + 2)), v = stoi(o.value), step = hi >= 1000 ? (v + min(by, 0) >= 200 ? 50 : 10) : hi == 90 ? 5 : 1;
+            int lo = stoi(o.values), hi = stoi(o.values.substr(dots + 2)), v = stoi(o.value), step = hi >= 100 ? (v + min(by, 0) >= 200 ? 50 : 10) : hi == 90 ? 5 : 1;
             o.value = std::to_string(max(lo, min(hi, v + by * step)));
             return;
         }
@@ -289,7 +293,7 @@ namespace menu
         if (all.empty()) return Message(L"There are no seeds yet.", { { L"Back", L"", L"", back, nullptr } }, back);
         for (auto& s : all)
             rows.push_back({ s.name, s.installed ? L"(in use)" : L"", s.installed ? L"This seed is already in the game." : L"Load this seed into the game.",
-                [s] { if (!s.installed) Restart(s.name, [] { Open(Seeds); }); }, nullptr });
+                [s] { if (!s.installed) LoadSeed(s.name, [] { Open(Seeds); }); }, nullptr });
         Draw(L"Load Randomizer", true);
     }
 
@@ -300,7 +304,7 @@ namespace menu
         for (auto& s : tool::Seeds())
             rows.push_back({ s.name, s.installed ? L"(in use)" : L"", L"Use this seed for save " + std::to_wstring(slot) + L".", [s, slot, row] {
                 tool::SetSlotSeed(slot, s.name);
-                if (s.installed) Open(Slots, row); else Restart(s.name, [] { Open(Slots); });
+                if (s.installed) Open(Slots, row); else LoadSeed(s.name, [] { Open(Slots); });
             }, nullptr });
         rows.push_back({ L"None", L"", L"Forget the seed for this save.", [slot, row] { tool::SetSlotSeed(slot, L""); Open(Slots, row); }, nullptr });
         Draw(L"Save " + std::to_wstring(slot), true);
@@ -330,6 +334,7 @@ namespace menu
         rows.push_back({ L"New Randomizer", L"", L"", [] { if (seed.empty()) seed = NewSeed(); Open(New); }, nullptr });
         rows.push_back({ L"Load Randomizer", L"", L"", [] { Open(Seeds); }, nullptr });
         rows.push_back({ L"Apply Randomizer to Save", L"", L"", [] { Open(Slots); }, nullptr });
+        rows.push_back({ L"Unload Seed", L"", L"", [] { Restart(L"The game has to restart to unload the seed. It stays in the list, so you can load it again.", L"remove", [] { Open(Main, 3); }); }, nullptr, !tool::Loaded() });
         rows.push_back({ L"Back", L"", L"", Close, nullptr });
         Draw(L"Randomizer", false);
     }
@@ -365,13 +370,13 @@ namespace menu
         int n = (int)rows.size();
         if ((k == Up || k == Down) && n)
         {
-            int to = (sel + (k == Up ? n - 1 : 1)) % n;
+            int to = sel;
+            do to = (to + (k == Up ? n - 1 : 1)) % n; while (rows[to].dim && to != sel); // greyed out rows can't be picked
             if (to != sel) Sound(Move);
             if (to < top || to >= top + MaxRows) { sel = to; page(); }
             else Select(to);
         }
-        else if ((k == LeftKey || k == RightKey) && n && rows[sel].change && !rows[sel].dim) Turn(k == LeftKey ? -1 : 1);
-        else if (k == Ok && n && rows[sel].dim) Sound(Refuse);
+        else if ((k == LeftKey || k == RightKey) && n && rows[sel].change) Turn(k == LeftKey ? -1 : 1);
         else if (k == Ok && n)
         {
             if (auto f = rows[sel].ok) { Sound(Confirm); f(); }
@@ -410,7 +415,7 @@ namespace menu
         if ((!moved && !hit) || r.bottom <= 0) return;
         float s = 720.0f / r.bottom, x = (p.x - r.right / 2.0f) * s + 640, y = p.y * s;
         int i = top + (int)floorf((y - firstY) / Step + 0.5f);
-        if (x < 400 || x > 880 || i < top || i >= (int)rows.size() || i >= top + MaxRows) return;
+        if (x < 400 || x > 880 || i < top || i >= (int)rows.size() || i >= top + MaxRows || rows[i].dim) return;
         if (i != sel) { Sound(Move); Select(i); }
         if (!hit) return;
         Press(rows[i].change && x < 640 ? LeftKey : Ok);
@@ -446,8 +451,9 @@ namespace menu
     static const int ListIndex = 0x378, ListClick = 0x3a0, ButtonFlags = 0x3e8; // native members, no field to look these up by
     static void* clickTable[24];
     static Clicked realClick;
+    static void* label;
     static bool wantOpen, ownSound;
-    static ULONGLONG closedAt;
+    static ULONGLONG closedAt, hiddenAt;
 
     static void OnClick(void* self, int index, void* a, void* b)
     {
@@ -464,6 +470,22 @@ namespace menu
         uint8_t v = 0;
         ui::Call(o, "GetVisibility", &v);
         return v != 1 && v != 2;
+    }
+
+    static bool InList()
+    {
+        auto& all = Buttons();
+        return buttonIndex < all.num && all.data[buttonIndex] == button;
+    }
+
+    // the game writes the old playstation label back whenever it refreshes its texts
+    static void KeepLabel()
+    {
+        auto text = ui::Get(button, "m_ButtonKSText");
+        auto& now = *(void**)((char*)text + ui::Offset(text, "Text"));
+        if (label && now == label) return;
+        ui::SetText(text, L"Randomizer");
+        label = now;
     }
 
     // the console save import buttons are always in the list but hidden on pc, so one of those becomes ours
@@ -485,7 +507,8 @@ namespace menu
             buttonIndex = i;
             uint8_t show = 0;
             bool on = true;
-            ui::SetText(ui::Get(button, "m_ButtonKSText"), L"Randomizer");
+            label = nullptr;
+            KeepLabel();
             ui::Call(button, "SetVisibility", &show);
             ui::Call(button, "SetIsEnabled", &on);
             memcpy((char*)button + ButtonFlags, (char*)all.data[2] + ButtonFlags, 8); // enabled, same as Options
@@ -508,11 +531,7 @@ namespace menu
     }
 
     // the game rebuilds its buttons after "press any key"
-    static bool StillThere()
-    {
-        auto& all = Buttons();
-        return buttonIndex < all.num && all.data[buttonIndex] == button && Visible(button);
-    }
+    static bool StillThere() { return InList() && Visible(button); }
 
     // --- keeping input away from the game while the menu is open ---
 
@@ -531,6 +550,7 @@ namespace menu
     static bool OnButton()
     {
         if (!OnTitle() || !button || !list || Blocking() || *(int*)((char*)list + ListIndex) != buttonIndex) return false;
+        if (GetTickCount64() - hiddenAt < 300) return false; // the key was for "press any key"
         auto bonus = ui::Get(title, "m_SaveDataLinkUI");
         bool open = false;
         if (bonus) ui::Call(bonus, "IsVisible", &open);
@@ -636,10 +656,15 @@ namespace menu
         ticked = GetTickCount64();
         if (t != title) { title = t; canvas = button = nullptr; done = false; wait = 30; }
         if (!done) { if (--wait <= 0) done = AddButton(); return; }
-        if (button && !canvas && --wait <= 0)
+        if (!Visible(list)) hiddenAt = GetTickCount64();
+        if (button && !canvas)
         {
-            wait = 15;
-            if (!StillThere()) { button = nullptr; done = false; return; }
+            if (--wait <= 0)
+            {
+                wait = 15;
+                if (!StillThere()) { button = nullptr; done = false; return; }
+            }
+            if (InList()) KeepLabel();
         }
         if (job > 1 && after) { auto f = after; after = nullptr; f(); }
         if (wantOpen)

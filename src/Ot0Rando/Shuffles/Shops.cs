@@ -16,8 +16,6 @@ public sealed class ShopSlot
 
 public static class Shops
 {
-    const int Wishvale = 900002;
-
     public static List<ShopSlot> Run(Game game, Settings set, Rng rng)
     {
         var slots = game.Table("Shop/ShopList").Rows.Where(r => r["m_ItemID"].Int != 0)
@@ -32,7 +30,7 @@ public static class Shops
                 : s.Shop is not (2 or 6 or 7) ? "food"
                 : kind is "" or "material" ? "special item"
                 : kind == "consumable" && !set.Yes("shop-consumables") ? "consumables are off"
-                : s.Map == Wishvale && !set.Yes("shop-wishvale") ? "Wishvale"
+                : game.Map((int)s.Map)?["m_IsWishVeil"].Bool == true && !set.Yes("shop-wishvale") ? "Wishvale"
                 : null;
         }
 
@@ -56,6 +54,7 @@ public static class Shops
                     var free = pool.Where(i => i == s.New || !Sells(s, i)).ToList();
                     s.New = free[rng.Below(free.Count)];
                 }
+                rng.PlaceMissing(list, pool, s => s.New, (s, i) => s.New = i, (s, i) => !Sells(s, i));
             }
             else
                 rng.Swap(list.Count, (i, j) =>
